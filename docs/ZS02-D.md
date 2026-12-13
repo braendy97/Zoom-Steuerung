@@ -1,0 +1,3 @@
+# ZS02-D – WPF
+Die Browseroberfläche bleibt unverändert als alter Diagnosebestand. WPF ist die Bedienoberfläche: schmale Namensschaltflächen, Kamera-aus-Gruppe einklappbar, grüner Pin, erneuter Klick löst den simulierten Pin. Fenstergröße, Position, Vordergrund und Ausblendung lokal je Modus gespeichert.
+Servermodus startet einen eigenen Loopback-Simulator; Clientmodus nutzt denselben lokalen Port. Noch kein LAN, keine echte Zoom-Aktion. Standardport 5187; alternativ --port=PORT. Serverstart: Zoom.Wpf.exe --server --backend=PFAD_ZUR_SIMULATOR_DLL; Client: Zoom.Wpf.exe --client. Fenster schließen beendet den eigenen Simulator im Servermodus. Netzwerkabsicherung und Live-Adapter offen.
