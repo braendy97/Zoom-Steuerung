@@ -17,28 +17,60 @@ app.MapGet("/api/state", () => simulator.Snapshot());
 app.MapPost("/api/pin", (PinRequest request) => simulator.Pin(request.Id)
     ? Results.Ok(simulator.Snapshot()) : Results.BadRequest(new { error = "Nicht verfügbar" }));
 app.MapPost("/api/unpin", () => { simulator.Unpin(); return simulator.Snapshot(); });
+app.MapPost("/api/sim/camera", (CameraRequest request) => simulator.SetCamera(request.Id, request.CameraOn)
+    ? Results.Ok(simulator.Snapshot()) : Results.BadRequest(new { error = "Nicht verfügbar" }));
+app.MapPost("/api/sim/presence", (PresenceRequest request) => simulator.SetPresence(request.Id, request.Present)
+    ? Results.Ok(simulator.Snapshot()) : Results.BadRequest(new { error = "Nicht verfügbar" }));
 app.Run();
 
 record PinRequest(string Id);
+record CameraRequest(string Id, bool CameraOn);
+record PresenceRequest(string Id, bool Present);
 record Participant(string Id, string Name, bool CameraOn);
-record Snapshot(string Mode, int Screen, string? PinnedId, Participant[] Participants);
+record Snapshot(string Mode, int Screen, string? PinnedId, Participant[] Participants, long Revision);
 sealed class Simulator
 {
     private readonly object gate = new();
-    private readonly Participant[] participants = [
+    private readonly Participant[] catalog = [
         new("p1", "Testperson A", true), new("p2", "Testperson B", true),
         new("p3", "Testperson C", true), new("p4", "Testperson D", false),
         new("p5", "Testperson E", false), new("p6", "Testperson F", false)
     ];
+    private readonly Dictionary<string, Participant> participants;
     private string? pinned;
-    public Snapshot Snapshot() { lock (gate) return new("SIMULATION", 2, pinned, participants.ToArray()); }
+    private long revision;
+    public Simulator() => participants = catalog.ToDictionary(p => p.Id);
+    public Snapshot Snapshot() { lock (gate) return new("SIMULATION", 2, pinned, participants.Values.ToArray(), revision); }
     public bool Pin(string? id) {
         lock (gate) {
-            if (!participants.Any(p => p.Id == id && p.CameraOn)) return false;
-            pinned = id; return true;
+            if (id is null || !participants.TryGetValue(id, out var participant) || !participant.CameraOn) return false;
+            if (pinned != id) { pinned = id; revision++; } return true;
         }
     }
-    public void Unpin() { lock (gate) pinned = null; }
+    public void Unpin() { lock (gate) { if (pinned is not null) { pinned = null; revision++; } } }
+    public bool SetCamera(string? id, bool cameraOn) {
+        lock (gate) {
+            if (id is null || !participants.TryGetValue(id, out var p)) return false;
+            if (p.CameraOn == cameraOn) return true;
+            participants[id] = p with { CameraOn = cameraOn };
+            if (!cameraOn && pinned == id) pinned = null;
+            revision++; return true;
+        }
+    }
+    public bool SetPresence(string? id, bool present) {
+        lock (gate) {
+            var original = catalog.FirstOrDefault(p => p.Id == id);
+            if (original is null) return false;
+            if (present) {
+                if (participants.ContainsKey(original.Id)) return true;
+                participants.Add(original.Id, original with { CameraOn = false });
+            } else {
+                if (!participants.Remove(original.Id)) return true;
+                if (pinned == id) pinned = null;
+            }
+            revision++; return true;
+        }
+    }
 }
 static class SimulatorTests
 {
@@ -61,6 +93,18 @@ static class SimulatorTests
         s.Unpin(); Check(s.Snapshot().PinnedId is null, "unpin");
         s.Unpin(); Check(s.Snapshot().PinnedId is null, "idempotent unpin");
         Check(!s.Pin(null), "reject null id");
-        Console.WriteLine($"SELF_TESTS={n}/13");
+        var rev = s.Snapshot().Revision;
+        Check(s.Pin("p1") && s.Snapshot().Revision == rev + 1, "revision increments");
+        Check(s.SetCamera("p1", false) && s.Snapshot().PinnedId is null, "camera off clears pin");
+        Check(!s.Pin("p1"), "camera off cannot pin");
+        Check(s.SetCamera("p1", true) && s.Pin("p1"), "camera on enables pin");
+        Check(s.SetPresence("p1", false) && s.Snapshot().PinnedId is null, "leave clears pin");
+        Check(s.Snapshot().Participants.Length == 5 && !s.Pin("p1"), "absent cannot pin");
+        Check(!s.SetCamera("p1", true), "absent camera update rejected");
+        Check(s.SetPresence("p1", true) && s.Snapshot().Participants.Single(p => p.Id == "p1").CameraOn == false, "rejoin camera off");
+        rev = s.Snapshot().Revision;
+        Check(s.SetPresence("p1", true) && s.Snapshot().Revision == rev, "idempotent presence");
+        Check(!s.SetPresence("unknown", true) && !s.SetCamera(null, true) && s.Snapshot().Revision == rev, "unknown and null rejected");
+        Console.WriteLine($"SELF_TESTS={n}/23");
     }
 }
