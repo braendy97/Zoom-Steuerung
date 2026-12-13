@@ -14,12 +14,14 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Zoom.Shared;
 
 namespace Zoom.Steuerung;
 
 record Participant(string Id, string Name, bool CameraOn);
-record Snapshot(string Mode, int Screen, string? PinnedId, Participant[] Participants, long Revision);
+record Snapshot(string Mode, int Screen, string? PinnedId, Participant[] Participants, long Revision, string SessionId = "");
 record PinRequest(string Id);
+record SelectRequest(string? Id, long ExpectedRevision, string SessionId);
 record WindowSettings(double Width, double Height, double Left, double Top, bool Topmost, bool HideOff);
 
 static class Program
@@ -35,10 +37,15 @@ static class Program
             var portArg = args.FirstOrDefault(x => x.StartsWith("--port="));
             if (portArg != null && (!int.TryParse(portArg[7..], out port) || port < 1024 || port > 65535))
                 throw new ArgumentException("Ungültiger Port.");
-            using var http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
+            var lanArgs = args.Where(a => a.StartsWith("--lan-config=", StringComparison.Ordinal)).ToArray();
+            if (lanArgs.Length > 1) throw new ArgumentException("Nur eine Netzwerkkonfiguration.");
+            var lanPath = lanArgs.Length == 1 ? LanConfig.LocalPath(lanArgs[0][13..]) : null;
+            var lan = lanPath is null ? null : LanConfig.Load(lanPath);
+            using var http = lan?.CreateClient(port) ?? new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
             { BaseAddress = new Uri($"http://127.0.0.1:{port}/"), Timeout = TimeSpan.FromSeconds(3) };
             if (args.Contains("--self-test")) { SelfTest(http); return 0; }
             if (args.Contains("--self-test-http")) { Task.Run(() => HttpTest(http)).GetAwaiter().GetResult(); return 0; }
+            if (args.Contains("--self-test-lan")) { if (lan is null) throw new InvalidOperationException("LAN-Konfiguration fehlt."); Task.Run(() => LanHttpTest(http)).GetAwaiter().GetResult(); return 0; }
             bool server = args.Contains("--server");
             if (server && args.Contains("--client")) throw new ArgumentException("Nur einen Modus auswählen.");
             if (server)
@@ -46,10 +53,11 @@ static class Program
                 string dll = args.FirstOrDefault(x => x.StartsWith("--backend="))?[10..] ??
                     Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../Zoom.Simulator/bin/Release/net10.0/Zoom.Simulator.dll"));
                 if (!File.Exists(dll)) throw new FileNotFoundException("Simulator fehlt.");
-                var check = new TcpListener(IPAddress.Loopback, port);
+                var check = new TcpListener(lan?.Ip ?? IPAddress.Loopback, port);
                 check.Start(); check.Stop();
                 var psi = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true };
                 psi.ArgumentList.Add(dll); psi.ArgumentList.Add($"--port={port}");
+                if (lanPath is not null) psi.ArgumentList.Add($"--lan-config={lanPath}");
                 owned = Process.Start(psi) ?? throw new InvalidOperationException("Simulator konnte nicht gestartet werden.");
                 // Wait for this loopback simulator before showing controls.
                 bool ready = false;
@@ -61,12 +69,12 @@ static class Program
                 }
                 if (!ready || owned.HasExited) throw new InvalidOperationException("Simulator nicht erreichbar.");
             }
-            return app.Run(new ParticipantWindow(http, server ? "Server" : "Client", false));
+            return app.Run(new ParticipantWindow(http, (server ? "Server" : "Client") + (lan is null ? "" : " LAN"), false));
         }
         catch (Exception ex)
         {
-            if (!args.Any(a => a.StartsWith("--self-test"))) MessageBox.Show(ex.Message, "Zoom-Steuerung", MessageBoxButton.OK, MessageBoxImage.Error);
-            else { try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "Zoom-Steuerung-selftest-error.txt"), ex.ToString()); } catch { } }
+            if (!args.Any(a => a.StartsWith("--self-test"))) MessageBox.Show(args.Any(a => a.StartsWith("--lan-config=")) ? "Netzwerkstart fehlgeschlagen. Lokale Konfiguration und Zertifikat pruefen." : ex.Message, "Zoom-Steuerung", MessageBoxButton.OK, MessageBoxImage.Error);
+            else { try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "Zoom-Steuerung-selftest-error.txt"), args.Any(a => a.StartsWith("--lan-config=")) ? ex.GetType().Name : ex.ToString()); } catch { } }
             return 1;
         }
         finally { if (owned != null) { try { if (!owned.HasExited) { owned.Kill(); owned.WaitForExit(3000); } } catch { } owned.Dispose(); } }
@@ -90,6 +98,18 @@ static class Program
         Check(w.OnList.Children.OfType<Button>().All(x => !x.IsEnabled), "disconnect lock");
         w.Accept(s with { Participants = [], PinnedId = null, Revision = 3 }, true);
         Check(w.OnList.Children.Count == 0 && w.OffList.Children.Count == 0, "empty list");
+    }
+    static async Task LanHttpTest(HttpClient http)
+    {
+        var state = await http.GetFromJsonAsync<Snapshot>("api/state");
+        Check(state is { Mode: "SIMULATION", Screen: 2 }, "secure state");
+        using var r = await http.PostAsJsonAsync("api/select", new SelectRequest("p1", state!.Revision, state.SessionId));
+        r.EnsureSuccessStatusCode(); var next = await r.Content.ReadFromJsonAsync<Snapshot>();
+        Check(next?.PinnedId == "p1", "secure pin");
+        using var stale = await http.PostAsJsonAsync("api/select", new SelectRequest(null, state.Revision, state.SessionId));
+        Check(stale.StatusCode == HttpStatusCode.Conflict, "secure stale revision");
+        using var u = await http.PostAsJsonAsync("api/select", new SelectRequest(null, next!.Revision, next.SessionId));
+        u.EnsureSuccessStatusCode(); Check((await u.Content.ReadFromJsonAsync<Snapshot>()) is { PinnedId: null }, "secure unpin");
     }
     static async Task HttpTest(HttpClient http)
     {
@@ -168,12 +188,12 @@ sealed class ParticipantWindow : Window
         }
         RenderOffHeader();
     }
-    static bool Valid(Snapshot? s) => s is { Mode: "SIMULATION", Screen: 2, Participants: not null };
+    static bool Valid(Snapshot? s) => s is { Mode: "SIMULATION", Screen: 2, Participants: not null } && !string.IsNullOrEmpty(s.SessionId);
     async Task Poll()
     {
         if (closed || busy || polling) return;
         polling = true; long epoch = generation;
-        try { var next = await http.GetFromJsonAsync<Snapshot>("api/state"); if (!Valid(next)) throw new InvalidDataException(); if (!closed && !busy && epoch == generation && (!online || state?.Revision != next!.Revision)) Accept(next!, true); }
+        try { var next = await http.GetFromJsonAsync<Snapshot>("api/state"); if (!Valid(next)) throw new InvalidDataException(); if (!closed && !busy && epoch == generation && (!online || state?.Revision != next!.Revision || state?.SessionId != next!.SessionId)) Accept(next!, true); }
         catch { if (!closed && !busy && epoch == generation && online) { online = false; Render(); } }
         finally { polling = false; }
     }
@@ -183,7 +203,8 @@ sealed class ParticipantWindow : Window
         generation++; busy = true; Render();
         try
         {
-            using var r = active ? await http.PostAsync("api/unpin", null) : await http.PostAsJsonAsync("api/pin", new PinRequest(id));
+            var current = state ?? throw new InvalidDataException();
+            using var r = await http.PostAsJsonAsync("api/select", new SelectRequest(active ? null : id, current.Revision, current.SessionId));
             r.EnsureSuccessStatusCode(); var next = await r.Content.ReadFromJsonAsync<Snapshot>();
             if (!Valid(next)) throw new InvalidDataException(); if (!closed) Accept(next!, true);
         }
