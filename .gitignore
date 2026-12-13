@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+*.log
+*.user
+*.suo
+.vs/
+**/bin/
+**/obj/
+__pycache__/
+.venv/
+node_modules/
+secrets/
+results/
