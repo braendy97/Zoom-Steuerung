@@ -9,5 +9,6 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Zoom.Shared/LanConfig.cs" Link="LanConfig.cs" />
+    <Compile Include="../Zoom.Shared/Pairing.cs" Link="Pairing.cs" />
   </ItemGroup>
 </Project>

@@ -1,9 +1,26 @@
 using System.Net;
+using System.Net.Http;
+using System.Collections.Generic;
 using System.Net.Http.Json;
 using Zoom.Shared;
 using System.Text.Json.Serialization;
 using System.Security.Authentication;
 
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Zoom.Backend;
+
+internal static class Backend
+{
+    public static async Task Main(string[] args)
+    {
 if (args.Contains("--self-test")) { SimulatorTests.Run(); return; }
 if (args.Contains("--self-test-lan")) { SimulatorTests.RunLan(); return; }
 int port = 5187;
@@ -19,7 +36,12 @@ if (args.Contains("--self-test-lan-http")) {
     await SimulatorTests.RunLanHttp(lan, port);
     return;
 }
-using var certificate = lan?.LoadCertificate();
+await using var app = Build(port, lan, null, true);
+await app.RunAsync();
+    }
+    internal static WebApplication Build(int port, LanConfig? lan, PairingGate? pairing = null, bool serveWeb = false)
+    {
+var certificate = lan?.LoadCertificate();
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions {
     Args = Array.Empty<string>(), ContentRootPath = AppContext.BaseDirectory
 });
@@ -28,14 +50,25 @@ builder.WebHost.ConfigureKestrel(o => {
     else o.Listen(lan.Ip, port, listener => listener.UseHttps(https => { https.ServerCertificate = certificate!; https.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13; }));
     o.Limits.MaxRequestBodySize = 4096;
 });
+builder.Logging.ClearProviders();
 var app = builder.Build();
+if (certificate is not null) app.Lifetime.ApplicationStopped.Register(certificate.Dispose);
 var simulator = new Simulator();
-if (lan is null) { app.UseDefaultFiles(); app.UseStaticFiles(); }
-else app.Use(async (context, next) => {
+if (lan is null && serveWeb) { app.UseDefaultFiles(); app.UseStaticFiles(); }
+if (lan is not null) app.Use(async (context, next) => {
     context.Response.Headers.CacheControl = "no-store";
+    if (pairing is not null && context.Request.IsHttps && (context.Request.Path == "/api/pair/hello" || context.Request.Path == "/api/pair/request")) { await next(context); return; }
     if (!context.Request.IsHttps || context.Request.Headers.Authorization.Count != 1 || !lan.Authorizes(context.Request.Headers.Authorization[0])) { context.Response.StatusCode = 401; return; }
     await next(context);
 });
+if (lan is not null && pairing is not null) {
+    app.MapGet("/api/pair/hello", (HttpContext ctx) => pairing.IsOpen && ctx.Connection.RemoteIpAddress is { } ip && LanConfig.Allowed(ip) ? Results.NoContent() : Results.NotFound());
+    app.MapPost("/api/pair/request", async (PairRequest request, HttpContext ctx) => {
+        if (ctx.Connection.RemoteIpAddress is not { } ip || !LanConfig.Allowed(ip)) return Results.NotFound();
+        var ok = await pairing.ApproveAsync(lan.CertificateSha256, request.Nonce, ctx.RequestAborted);
+        return ok ? Results.Ok(new PairReply(lan.Token)) : Results.StatusCode(403);
+    });
+}
 app.MapGet("/api/state", () => simulator.Snapshot());
 app.MapPost("/api/select", (SelectRequest request) => {
     var result = simulator.Select(request.Id, request.ExpectedRevision, request.SessionId);
@@ -51,7 +84,11 @@ app.MapPost("/api/sim/camera", (CameraRequest request) => simulator.SetCamera(re
 app.MapPost("/api/sim/presence", (PresenceRequest request) => simulator.SetPresence(request.Id, request.Present)
     ? Results.Ok(simulator.Snapshot()) : Results.BadRequest(new { error = "Nicht verfügbar" }));
 }
-app.Run();
+return app;
+    }
+}
+
+
 
 record PinRequest(string Id);
 record SelectRequest([property: JsonRequired] string? Id, [property: JsonRequired] long ExpectedRevision, [property: JsonRequired] string SessionId);

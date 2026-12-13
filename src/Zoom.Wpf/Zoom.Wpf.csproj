@@ -3,10 +3,16 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <StartupObject>Zoom.Steuerung.Program</StartupObject>
+    <AssemblyName>Zoom-Steuerung</AssemblyName>
+    <PublishTrimmed>false</PublishTrimmed>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="../Zoom.Simulator/Program.cs" Link="Backend.cs" />
     <Compile Include="../Zoom.Shared/LanConfig.cs" Link="LanConfig.cs" />
+    <Compile Include="../Zoom.Shared/Pairing.cs" Link="Pairing.cs" />
   </ItemGroup>
 </Project>
