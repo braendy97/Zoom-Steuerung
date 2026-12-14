@@ -1,0 +1,9 @@
+# ZS04-A – lesende Zoom-Anbindung (Kandidat)
+
+Basis: 6a93066aed2f8a6b292310d2d5e8cd80cb6c9793, 103/103 Tests und 40/40 Einzel-EXE-Prüfungen. WPF und Einrichtungsdialog visuell freigegeben. Keine echte LAN-Abnahme bisher.
+
+Die Server-EXE erhält den Menüpunkt „Zoom-Diagnose (nur lesen)“. Die bestehende Teilnehmerliste bleibt simuliert. Keine Live-Schreibfunktion, kein automatisches Öffnen von Zoom-Menüs. Ein MTA-Hintergrundthread untersucht ausschließlich UIA-Elemente von Zoom-Prozessen in derselben Windows-Sitzung. Abbruchgrenzen für Baumtiefe, Anzahl und Zeit; ein hängender UIA-Provider kann den Hintergrundthread länger blockieren, der Dialog bleibt bedienbar und keine weitere gleichzeitige Aufnahme wird gestartet. Keine UIA-Invoke-/Toggle-/Selection-Aktion. Kein Maus- oder Tastaturzugriff.
+
+Im Testmeeting (mindestens drei Teilnehmer, zwei Displays, Zoom-Dual-Monitor-Modus) manuell vier Aufnahmen machen: Teilnehmerliste; Videomenü; Menü mit Pin auf Bildschirm 2; nach manuell gesetztem Pin. Je Aufnahme fünf Sekunden Vorlauf zum Öffnen des Menüs. Keine Meeting-IDs, Teilnehmernamen, Screenshots, Roh-AutomationIDs oder Fenstertitel im Protokoll; nur feste Signalkategorien, numerische Baumpfade, ControlType-IDs und Pattern-Namen. Hinweise sind keine validierten Selektoren; auch bei einem Treffer werden keine Live-Aktionen freigeschaltet. Ergebnisse lokal, optional Kopie in eindeutig vorhandenen Drive-Ergebnisordner mit Hashprüfung. Andernfalls manuell übertragbar.
+
+12 deterministische Klassifikations-/Schutzprüfungen, erneute 103 Regressionstests und 52 Einzel-EXE-Prüfungen geplant. Keine echte Zoom- oder Firewall-Aktion im automatischen Test. Für Live-Anbindung muss das Ergebnis auf dem Zoom-Laptop ausgewertet werden; Kamera an/aus, stabile Teilnehmeridentität und Bildschirm-2-Pin dürfen erst nach eindeutiger praktischer Verifikation implementiert/freigegeben werden.

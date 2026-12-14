@@ -34,6 +34,7 @@ static class Program
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         try
         {
+            if (args.Contains("--self-test-zoom-probe")) { ZoomProbe.SelfTest(); return 0; }
             if (args.Contains("--self-test-setup")) { SetupStore.SelfTest(); Task.Run(PairTests).GetAwaiter().GetResult(); return 0; }
             if (args.Contains("--self-test-embedded")) { Task.Run(EmbeddedTest).GetAwaiter().GetResult(); return 0; }
             bool interactive = args.Length == 0 || args.Contains("--setup");
@@ -189,6 +190,7 @@ sealed class ParticipantWindow : Window
         var menu = new ContextMenu(); var top = new MenuItem { Header = "Immer im Vordergrund", IsCheckable = true };
         top.Click += (_, _) => Topmost = top.IsChecked;
         menu.Items.Add(top);
+        if (!test && mode.StartsWith("Server", StringComparison.Ordinal)) { var entry=new MenuItem { Header="Zoom-Diagnose (nur lesen)" }; entry.Click+=(_,_)=>new ZoomProbeWindow { Owner=this }.ShowDialog(); menu.Items.Add(entry); }
         if (configure is not null) { var entry=new MenuItem { Header="Betriebsart / Server-IP ändern" }; entry.Click+=(_,_)=>{configure(); Close();}; menu.Items.Add(entry); }
         if (allowPair is not null) { var entry=new MenuItem { Header="Client koppeln" }; entry.Click+=(_,_)=>allowPair(); menu.Items.Add(entry); }
         settings.ContextMenu = menu; settings.Click += (_, _) => { top.IsChecked = Topmost; menu.PlacementTarget = settings; menu.IsOpen = true; };
